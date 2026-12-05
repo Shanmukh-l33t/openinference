@@ -769,6 +769,16 @@ def _get_attributes_from_chat_completions_output(
         yield OUTPUT_MIME_TYPE, JSON
     except Exception:
         pass
+    # A streamed Chat Completions call records the final Responses API Response as its output
+    # rather than chat messages.
+    first = next(iter(obj), None)
+    if isinstance(first, Mapping) and first.get("object") == "response" and "role" not in first:
+        try:
+            response = Response.model_validate(first)
+        except Exception:
+            return
+        yield from _get_attributes_from_response_output(response.output)
+        return
     yield from _get_attributes_from_chat_completions_message_dicts(
         obj,
         f"{LLM_OUTPUT_MESSAGES}.",

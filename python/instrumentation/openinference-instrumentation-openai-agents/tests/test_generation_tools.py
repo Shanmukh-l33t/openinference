@@ -58,6 +58,36 @@ _CHUNKS = [
         "usage": {"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11},
     },
 ]
+_TOOL_CALL_CHUNKS = [
+    {
+        "id": "chatcmpl-2",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "gpt-4o-mini",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "add", "arguments": '{"a": 2, "b": 2}'},
+                        }
+                    ],
+                },
+                "finish_reason": None,
+            }
+        ],
+    },
+    {
+        **_CHUNKS[1],
+        "id": "chatcmpl-2",
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+    },
+]
 _SDK_RECORDS_TOOLS = "tools" in GenerationSpanData.__slots__
 
 # openai 2.x sends requests with httpx and openai 3.x with its fork httpx2, so the mock
@@ -91,12 +121,12 @@ def chat_completions() -> list[dict[str, Any]]:
     return []
 
 
-def _client(requests: list[dict[str, Any]]) -> AsyncOpenAI:
+def _client(requests: list[dict[str, Any]], chunks: list[dict[str, Any]] = _CHUNKS) -> AsyncOpenAI:
     def respond(request: Any) -> Any:
         body = json.loads(request.content)
         requests.append(body)
         if body.get("stream"):
-            events = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in _CHUNKS)
+            events = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
             return _http.Response(
                 200,
                 content=events + "data: [DONE]\n\n",
@@ -195,3 +225,36 @@ async def test_no_spans_when_tracing_suppressed(
 
     assert chat_completions
     assert not exporter.get_finished_spans()
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["get_response", "stream_response"])
+async def test_generation_span_records_output_messages(
+    exporter: InMemorySpanExporter,
+    chat_completions: list[dict[str, Any]],
+    streamed: bool,
+) -> None:
+    await _run(_agent(chat_completions), streamed)
+
+    attributes = _generation_attributes(exporter)
+    assert attributes["llm.output_messages.0.message.role"] == "assistant"
+    assert attributes["llm.output_messages.0.message.content"] == "4"
+
+
+async def test_streamed_generation_span_records_output_tool_calls(
+    exporter: InMemorySpanExporter,
+    chat_completions: list[dict[str, Any]],
+) -> None:
+    model = OpenAIChatCompletionsModel(
+        model="gpt-4o-mini", openai_client=_client(chat_completions, _TOOL_CALL_CHUNKS)
+    )
+    agent = Agent(
+        name="Calculator", model=model, tools=[add], tool_use_behavior="stop_on_first_tool"
+    )
+    await _run(agent, streamed=True)
+
+    attributes = _generation_attributes(exporter)
+    prefix = "llm.output_messages.0.message.tool_calls.0.tool_call"
+    assert attributes["llm.output_messages.0.message.role"] == "assistant"
+    assert attributes[f"{prefix}.id"] == "call_1"
+    assert attributes[f"{prefix}.function.name"] == "add"
+    assert json.loads(attributes[f"{prefix}.function.arguments"]) == {"a": 2, "b": 2}
