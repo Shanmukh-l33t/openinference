@@ -325,11 +325,10 @@ def _update_span(span: Span, run: Run) -> None:
         span.set_status(trace_api.StatusCode.OK)
     else:
         span.set_status(trace_api.Status(trace_api.StatusCode.ERROR, run.error))
-    span_kind = (
-        OpenInferenceSpanKindValues.AGENT
-        if "agent" in run.name.lower()
-        else _langchain_run_type_to_span_kind(run.run_type)
-    )
+    span_kind = _langchain_run_type_to_span_kind(run.run_type)
+    # The name only upgrades CHAIN to AGENT; it must not override TOOL, RETRIEVER, LLM, etc.
+    if span_kind is OpenInferenceSpanKindValues.CHAIN and "agent" in run.name.lower():
+        span_kind = OpenInferenceSpanKindValues.AGENT
     span.set_attribute(OPENINFERENCE_SPAN_KIND, span_kind.value)
     span.set_attributes(dict(get_attributes_from_context()))
     span.set_attributes(
