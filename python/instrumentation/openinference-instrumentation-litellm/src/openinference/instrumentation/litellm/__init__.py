@@ -699,7 +699,10 @@ def _finalize_sync_anthropic_messages_streaming_span(span: trace_api.Span, strea
                 yield chunk
         accumulator.finish()
         _finalize_anthropic_messages_span(span, accumulator.to_response())
-    except Exception as e:
+    except GeneratorExit:
+        # Closing a stream early is not a provider failure.
+        raise
+    except BaseException as e:
         span.record_exception(e)
         span.set_status(trace_api.Status(trace_api.StatusCode.ERROR, description=str(e)))
         raise
@@ -720,7 +723,10 @@ async def _finalize_async_anthropic_messages_streaming_span(
                 yield chunk
         accumulator.finish()
         _finalize_anthropic_messages_span(span, accumulator.to_response())
-    except Exception as e:
+    except GeneratorExit:
+        # Closing a stream early is not a provider failure.
+        raise
+    except BaseException as e:
         span.record_exception(e)
         span.set_status(trace_api.Status(trace_api.StatusCode.ERROR, description=str(e)))
         raise
@@ -744,7 +750,7 @@ async def _finalize_anthropic_messages_awaitable(span: trace_api.Span, result: A
             span, end_on_exit=False, record_exception=False, set_status_on_exception=False
         ):
             result = await result
-    except Exception as e:
+    except BaseException as e:
         span.record_exception(e)
         span.set_status(trace_api.Status(trace_api.StatusCode.ERROR, description=str(e)))
         span.end()
@@ -1495,7 +1501,7 @@ class LiteLLMInstrumentor(BaseInstrumentor):  # type: ignore
                 span, end_on_exit=False, record_exception=False, set_status_on_exception=False
             ):
                 result = self.original_anthropic_funcs["create"](*args, **kwargs)
-        except Exception as e:
+        except BaseException as e:
             span.record_exception(e)
             span.set_status(trace_api.Status(trace_api.StatusCode.ERROR, description=str(e)))
             span.end()
@@ -1525,7 +1531,7 @@ class LiteLLMInstrumentor(BaseInstrumentor):  # type: ignore
                 result = self.original_anthropic_funcs["acreate"](*args, **kwargs)
                 if inspect.isawaitable(result):
                     result = await result
-        except Exception as e:
+        except BaseException as e:
             span.record_exception(e)
             span.set_status(trace_api.Status(trace_api.StatusCode.ERROR, description=str(e)))
             span.end()

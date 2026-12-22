@@ -1,7 +1,9 @@
+import asyncio
 import json
 from copy import deepcopy
 from typing import (
     Any,
+    AsyncGenerator,
     AsyncIterator,
     Awaitable,
     Dict,
@@ -620,6 +622,244 @@ def test_create_error_status(
     assert spans[0].status.description is not None
     assert "boom" in spans[0].status.description
     assert len(spans[0].events) == 1
+
+
+def _assert_error_span(in_memory_span_exporter: InMemorySpanExporter, error: BaseException) -> None:
+    spans = in_memory_span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].name == "messages.create"
+    assert spans[0].status.status_code == StatusCode.ERROR
+    assert [event.name for event in spans[0].events] == ["exception"]
+    exception_attributes = spans[0].events[0].attributes
+    assert exception_attributes is not None
+    expected_type = (
+        "KeyboardInterrupt"
+        if isinstance(error, KeyboardInterrupt)
+        else f"{type(error).__module__}.{type(error).__qualname__}"
+    )
+    assert exception_attributes["exception.type"] == expected_type
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), KeyboardInterrupt()])
+def test_create_base_exception_ends_span(
+    in_memory_span_exporter: InMemorySpanExporter,
+    setup_litellm_instrumentation: Any,
+    error: BaseException,
+) -> None:
+    in_memory_span_exporter.clear()
+    original = LiteLLMInstrumentor.original_anthropic_funcs["create"]
+
+    def mock_create(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        raise error
+
+    LiteLLMInstrumentor.original_anthropic_funcs["create"] = mock_create
+    try:
+        with pytest.raises(type(error)):
+            litellm_anthropic.create(
+                model=MODEL,
+                messages=[{"role": "user", "content": "Hi"}],
+                max_tokens=16,
+            )
+    finally:
+        LiteLLMInstrumentor.original_anthropic_funcs["create"] = original
+
+    _assert_error_span(in_memory_span_exporter, error)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), KeyboardInterrupt()])
+async def test_acreate_base_exception_ends_span(
+    in_memory_span_exporter: InMemorySpanExporter,
+    setup_litellm_instrumentation: Any,
+    error: BaseException,
+) -> None:
+    in_memory_span_exporter.clear()
+    original = LiteLLMInstrumentor.original_anthropic_funcs["acreate"]
+
+    async def mock_acreate(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        raise error
+
+    LiteLLMInstrumentor.original_anthropic_funcs["acreate"] = mock_acreate
+    try:
+        with pytest.raises(type(error)):
+            await litellm_anthropic.acreate(
+                model=MODEL,
+                messages=[{"role": "user", "content": "Hi"}],
+                max_tokens=16,
+            )
+    finally:
+        LiteLLMInstrumentor.original_anthropic_funcs["acreate"] = original
+
+    _assert_error_span(in_memory_span_exporter, error)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), KeyboardInterrupt()])
+async def test_create_awaitable_base_exception_ends_span(
+    in_memory_span_exporter: InMemorySpanExporter,
+    setup_litellm_instrumentation: Any,
+    error: BaseException,
+) -> None:
+    in_memory_span_exporter.clear()
+    original = LiteLLMInstrumentor.original_anthropic_funcs["create"]
+
+    async def mock_create(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        raise error
+
+    LiteLLMInstrumentor.original_anthropic_funcs["create"] = mock_create
+    try:
+        result = cast(
+            Awaitable[Dict[str, Any]],
+            litellm_anthropic.create(
+                model=MODEL,
+                messages=[{"role": "user", "content": "Hi"}],
+                max_tokens=16,
+            ),
+        )
+        assert not in_memory_span_exporter.get_finished_spans()
+        with pytest.raises(type(error)):
+            await result
+    finally:
+        LiteLLMInstrumentor.original_anthropic_funcs["create"] = original
+
+    _assert_error_span(in_memory_span_exporter, error)
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), KeyboardInterrupt()])
+def test_create_streaming_base_exception_ends_span(
+    in_memory_span_exporter: InMemorySpanExporter,
+    setup_litellm_instrumentation: Any,
+    error: BaseException,
+) -> None:
+    in_memory_span_exporter.clear()
+    original = LiteLLMInstrumentor.original_anthropic_funcs["create"]
+
+    def mock_create(*args: Any, **kwargs: Any) -> Iterator[Dict[str, Any]]:
+        raise error
+        yield {}
+
+    LiteLLMInstrumentor.original_anthropic_funcs["create"] = mock_create
+    try:
+        stream = cast(
+            Iterator[Dict[str, Any]],
+            litellm_anthropic.create(
+                model=MODEL,
+                messages=[{"role": "user", "content": "Hi"}],
+                max_tokens=16,
+                stream=True,
+            ),
+        )
+        with pytest.raises(type(error)):
+            next(stream)
+    finally:
+        LiteLLMInstrumentor.original_anthropic_funcs["create"] = original
+
+    _assert_error_span(in_memory_span_exporter, error)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), KeyboardInterrupt()])
+async def test_acreate_streaming_base_exception_ends_span(
+    in_memory_span_exporter: InMemorySpanExporter,
+    setup_litellm_instrumentation: Any,
+    error: BaseException,
+) -> None:
+    in_memory_span_exporter.clear()
+    original = LiteLLMInstrumentor.original_anthropic_funcs["acreate"]
+
+    async def mock_acreate(*args: Any, **kwargs: Any) -> Any:
+        async def _gen() -> AsyncIterator[Dict[str, Any]]:
+            raise error
+            yield {}
+
+        return _gen()
+
+    LiteLLMInstrumentor.original_anthropic_funcs["acreate"] = mock_acreate
+    try:
+        stream = cast(
+            AsyncIterator[Dict[str, Any]],
+            await litellm_anthropic.acreate(
+                model=MODEL,
+                messages=[{"role": "user", "content": "Hi"}],
+                max_tokens=16,
+                stream=True,
+            ),
+        )
+        with pytest.raises(type(error)):
+            await stream.__anext__()
+    finally:
+        LiteLLMInstrumentor.original_anthropic_funcs["acreate"] = original
+
+    _assert_error_span(in_memory_span_exporter, error)
+
+
+def test_create_streaming_early_close_ends_span_unset(
+    in_memory_span_exporter: InMemorySpanExporter,
+    setup_litellm_instrumentation: Any,
+) -> None:
+    in_memory_span_exporter.clear()
+    original = LiteLLMInstrumentor.original_anthropic_funcs["create"]
+
+    def mock_create(*args: Any, **kwargs: Any) -> Iterator[Dict[str, Any]]:
+        yield from _streaming_events("Streamed")
+
+    LiteLLMInstrumentor.original_anthropic_funcs["create"] = mock_create
+    try:
+        stream = cast(
+            Generator[Dict[str, Any], None, None],
+            litellm_anthropic.create(
+                model=MODEL,
+                messages=[{"role": "user", "content": "Hi"}],
+                max_tokens=16,
+                stream=True,
+            ),
+        )
+        next(stream)
+        stream.close()
+    finally:
+        LiteLLMInstrumentor.original_anthropic_funcs["create"] = original
+
+    spans = in_memory_span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].status.status_code == StatusCode.UNSET
+    assert not spans[0].events
+
+
+@pytest.mark.asyncio
+async def test_acreate_streaming_early_close_ends_span_unset(
+    in_memory_span_exporter: InMemorySpanExporter,
+    setup_litellm_instrumentation: Any,
+) -> None:
+    in_memory_span_exporter.clear()
+    original = LiteLLMInstrumentor.original_anthropic_funcs["acreate"]
+
+    async def mock_acreate(*args: Any, **kwargs: Any) -> Any:
+        async def _gen() -> AsyncIterator[Dict[str, Any]]:
+            for event in _streaming_events("Streamed"):
+                yield event
+
+        return _gen()
+
+    LiteLLMInstrumentor.original_anthropic_funcs["acreate"] = mock_acreate
+    try:
+        stream = cast(
+            AsyncGenerator[Dict[str, Any], None],
+            await litellm_anthropic.acreate(
+                model=MODEL,
+                messages=[{"role": "user", "content": "Hi"}],
+                max_tokens=16,
+                stream=True,
+            ),
+        )
+        await stream.__anext__()
+        await stream.aclose()
+    finally:
+        LiteLLMInstrumentor.original_anthropic_funcs["acreate"] = original
+
+    spans = in_memory_span_exporter.get_finished_spans()
+    assert len(spans) == 1
+    assert spans[0].status.status_code == StatusCode.UNSET
+    assert not spans[0].events
 
 
 def test_create_streaming(
