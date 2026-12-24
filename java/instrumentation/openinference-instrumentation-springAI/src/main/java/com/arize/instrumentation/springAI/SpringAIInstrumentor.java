@@ -196,10 +196,28 @@ public class SpringAIInstrumentor implements ObservationHandler<Observation.Cont
             }
 
             // Set individual message attributes
-            for (int i = 0; i < messages.size(); i++) {
-                Message message = messages.get(i);
-                String prefix = String.format("%s.%d.", SemanticConventions.LLM_INPUT_MESSAGES, i);
+            int index = 0;
+            for (Message message : messages) {
+                if (message instanceof ToolResponseMessage) {
+                    ToolResponseMessage toolResponseMessage = (ToolResponseMessage) message;
+                    if (!toolResponseMessage.getResponses().isEmpty()) {
+                        for (ToolResponseMessage.ToolResponse response : toolResponseMessage.getResponses()) {
+                            String prefix = String.format("%s.%d.", SemanticConventions.LLM_INPUT_MESSAGES, index++);
+                            span.setAttribute(
+                                    AttributeKey.stringKey(prefix + SemanticConventions.MESSAGE_ROLE),
+                                    mapMessageRole(message));
+                            span.setAttribute(
+                                    AttributeKey.stringKey(prefix + SemanticConventions.MESSAGE_CONTENT),
+                                    response.responseData());
+                            span.setAttribute(
+                                    AttributeKey.stringKey(prefix + SemanticConventions.MESSAGE_TOOL_CALL_ID),
+                                    response.id());
+                        }
+                        continue;
+                    }
+                }
 
+                String prefix = String.format("%s.%d.", SemanticConventions.LLM_INPUT_MESSAGES, index++);
                 span.setAttribute(
                         AttributeKey.stringKey(prefix + SemanticConventions.MESSAGE_ROLE), mapMessageRole(message));
                 span.setAttribute(
@@ -212,17 +230,6 @@ public class SpringAIInstrumentor implements ObservationHandler<Observation.Cont
                             && !assistantMessage.getToolCalls().isEmpty()) {
                         setToolCallAttributes(span, prefix, assistantMessage.getToolCalls());
                     }
-                }
-
-                // Handle tool responses
-                if (message instanceof ToolResponseMessage) {
-                    ToolResponseMessage toolResponseMessage = (ToolResponseMessage) message;
-                    span.setAttribute(
-                            AttributeKey.stringKey(prefix + SemanticConventions.MESSAGE_CONTENT),
-                            toolResponseMessage.getResponses().get(0).responseData());
-                    span.setAttribute(
-                            AttributeKey.stringKey(prefix + SemanticConventions.MESSAGE_TOOL_CALL_ID),
-                            toolResponseMessage.getResponses().get(0).id());
                 }
             }
 
@@ -370,6 +377,20 @@ public class SpringAIInstrumentor implements ObservationHandler<Observation.Cont
         List<Map<String, Object>> result = new ArrayList<>();
 
         for (Message message : messages) {
+            if (message instanceof ToolResponseMessage) {
+                ToolResponseMessage toolResponseMessage = (ToolResponseMessage) message;
+                if (!toolResponseMessage.getResponses().isEmpty()) {
+                    for (ToolResponseMessage.ToolResponse response : toolResponseMessage.getResponses()) {
+                        Map<String, Object> messageMap = new HashMap<>();
+                        messageMap.put("role", mapMessageRole(message));
+                        messageMap.put("content", response.responseData());
+                        messageMap.put("tool_call_id", response.id());
+                        result.add(messageMap);
+                    }
+                    continue;
+                }
+            }
+
             Map<String, Object> messageMap = new HashMap<>();
             messageMap.put("role", mapMessageRole(message));
             messageMap.put("content", message.getText());
@@ -394,14 +415,6 @@ public class SpringAIInstrumentor implements ObservationHandler<Observation.Cont
                     }
                     messageMap.put("tool_calls", toolCalls);
                 }
-            }
-
-            // Handle tool response messages
-            if (message instanceof ToolResponseMessage) {
-                ToolResponseMessage toolResponseMessage = (ToolResponseMessage) message;
-                messageMap.put(
-                        "tool_call_id",
-                        toolResponseMessage.getResponses().get(0).id());
             }
 
             result.add(messageMap);
